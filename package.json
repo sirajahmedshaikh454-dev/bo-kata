@@ -1,0 +1,8 @@
+{
+  "name": "bo-kata",
+  "version": "1.0.0",
+  "description": "A browser kite-fighting game in the Basant style.",
+  "private": true,
+  "scripts": { "test": "node --test", "balance": "node tools/balance.js", "serve": "node tools/serve.js" },
+  "license": "MIT"
+}
