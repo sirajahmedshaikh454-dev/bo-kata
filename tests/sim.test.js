@@ -96,3 +96,27 @@ test('the difficulty ladder is real: the stronger rival wins most matches', () =
   for (const [name, t] of [['hard>easy', hardEasy], ['hard>medium', hardMed], ['medium>easy', medEasy]]) assert.ok(t.x > t.y * 1.2, `${name}: ${t.x} vs ${t.y}`);
   assert.ok(hardEasy.secs < 40 && hardEasy.time === 0, 'rounds are short and decided');
 });
+
+// ---- found by an independent review ----
+const { BLIND, winRate } = require('../tools/exploits.js');
+
+test('blind strategies (hold one button, tap on a timer) cannot beat the hard rival, and mostly lose to medium', () => {
+  for (const name of Object.keys(BLIND)) {
+    assert.ok(winRate(name, 'hard', 40) <= 0.3, `${name} beats hard ${winRate(name, 'hard', 40)}`);
+    assert.ok(winRate(name, 'medium', 40) <= 0.55, `${name} beats medium ${winRate(name, 'medium', 40)}`);
+  }
+});
+
+test('winding the line all the way in brings the kite down', () => {
+  const m = S.createMatch(11);
+  for (let i = 0; i < 60 * 120 * 1 && !m.over; i++) S.step(m, { a: { pull: true }, b: { dheel: true } });
+  assert.ok(m.over);
+  assert.strictEqual(m.winner, 'b');
+});
+
+test('jittering pull and dheel does not saw harder than steady release', () => {
+  const sawAfter = (input) => { const m = S.createMatch(12), k = m.kites.a; k.len = 350; for (let i = 0; i < 240; i++) S.step(m, { a: input(i), b: {} }); return k.slip; };
+  const jitter = sawAfter((i) => (Math.floor(i / 12) % 2 ? { pull: true } : { dheel: true }));
+  const steady = sawAfter(() => ({ dheel: true }));
+  assert.ok(jitter < steady * 0.7, `jitter ${jitter.toFixed(0)} vs steady ${steady.toFixed(0)}`);
+});

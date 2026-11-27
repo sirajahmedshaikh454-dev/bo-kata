@@ -14,6 +14,8 @@
     MIN_LEN: 90, MAX_LEN: 650,
     SAW: 0.22,           // damage per second per unit of sawing speed
     HEAL: 6,             // string integrity regained per second when not crossed
+    FLOW_TIME: 0.45,     // seconds of smoothing on line speed
+    REEL_LIMIT: 1.2,     // seconds with the line fully wound in before the kite counts as brought down
     ROUND_LIMIT: 90,     // seconds
   };
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -25,7 +27,7 @@
 
   function makeKite(anchorX, x, y, th) {
     const anchor = { x: anchorX, y: GROUND - 18 };
-    return { anchor, x, y, vx: 0, vy: 0, th, len: Math.hypot(x - anchor.x, y - anchor.y), slip: 0, integrity: 100, alive: true, spinDir: 1, trail: [] };
+    return { anchor, x, y, vx: 0, vy: 0, th, len: Math.hypot(x - anchor.x, y - anchor.y), slip: 0, flow: 0, reeled: 0, integrity: 100, alive: true, spinDir: 1, trail: [] };
   }
 
   function createMatch(seed) {
@@ -59,7 +61,11 @@
     k.vx += (tx - k.vx) * Math.min(1, follow * DT); k.vy += (ty - k.vy) * Math.min(1, follow * DT);
     const before = k.len;
     k.len = clamp(k.len + (pull ? -C.REEL_IN : dheel ? C.PAY_OUT : C.IDLE_SLIP) * DT, C.MIN_LEN, C.MAX_LEN);
-    k.slip = Math.abs(k.len - before) / DT;                // line speed through the hands
+    // Sawing needs the line to keep running one way: smooth the signed speed over about half a second, so jittering
+    // between pull and dheel averages out instead of sawing twice as hard.
+    k.flow += ((k.len - before) / DT - k.flow) * Math.min(1, DT / C.FLOW_TIME);
+    k.slip = Math.abs(k.flow);
+    k.reeled = k.len <= C.MIN_LEN + 0.5 ? k.reeled + DT : 0;           // the line is wound all the way in
     k.x += k.vx * DT; k.y += k.vy * DT;
 
     // the line cannot stretch: pull the kite back onto the circle and drop its outward velocity
@@ -122,15 +128,15 @@
       a.integrity = Math.min(100, a.integrity + C.HEAL * DT);
       b.integrity = Math.min(100, b.integrity + C.HEAL * DT);
     }
-    const aOut = a.integrity <= 0, bOut = b.integrity <= 0, aCrash = a.y > GROUND - 10, bCrash = b.y > GROUND - 10;
-    if (aOut || bOut || aCrash || bCrash) {
+    const aOut = a.integrity <= 0, bOut = b.integrity <= 0, aCrash = a.y > GROUND - 10, bCrash = b.y > GROUND - 10 || b.reeled > C.REEL_LIMIT, aDown = aCrash || a.reeled > C.REEL_LIMIT;
+    if (aOut || bOut || aDown || bCrash) {
       let loser;
       if (aOut && bOut) loser = a.integrity < b.integrity ? 'a' : 'b';
       else if (aOut) loser = 'a';
       else if (bOut) loser = 'b';
-      else if (aCrash && bCrash) loser = a.y > b.y ? 'a' : 'b';
-      else loser = aCrash ? 'a' : 'b';
-      finish(s, loser === 'a' ? 'b' : 'a', (loser === 'a' ? aOut : bOut) ? 'cut' : 'crash');
+      else if (aDown && bCrash) loser = a.y > b.y ? 'a' : 'b';
+      else loser = aDown ? 'a' : 'b';
+      finish(s, loser === 'a' ? 'b' : 'a', (loser === 'a' ? aOut : bOut) ? 'cut' : s.kites[loser].reeled > C.REEL_LIMIT ? 'reeled' : 'crash');
       s.kites[loser].alive = false;
     } else if (s.t >= C.ROUND_LIMIT) finish(s, a.integrity === b.integrity ? null : a.integrity > b.integrity ? 'a' : 'b', 'time');
     return s;
@@ -159,6 +165,7 @@
       const low = me.y > GROUND - 170 && Math.cos(me.th) < 0.2;
       // keep enough line out to reach across the sky: release until there is plenty, climbing whenever the nose points up
       if (me.len < 330) paying = true; else if (me.len > 440) paying = false;
+      if (me.len < 160) { last = { pull: false, dheel: true, spin: last.spin }; return last; }
       if (paying && !s.crossing) {
         const up = Math.abs(diff(0, me.th)) < Math.max(0.5, sk.tol);
         last = up && me.y > GROUND - 170 && me.len > 190 ? { pull: true, dheel: false, spin: last.spin } : { pull: false, dheel: true, spin: diff(0, me.th) >= 0 ? 1 : -1 };

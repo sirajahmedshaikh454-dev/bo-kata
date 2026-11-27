@@ -7,6 +7,7 @@
   try { const v = JSON.parse(localStorage.getItem('bokata') || '{}'); for (const k of ['wins', 'losses', 'streak', 'best']) if (Number.isFinite(v[k]) && v[k] >= 0) store[k] = Math.floor(v[k]); if (S.SKILLS.hasOwnProperty(v.level)) store.level = v.level; store.muted = v.muted === true; } catch (e) { /* storage may be blocked or corrupt */ }
   const save = () => { try { localStorage.setItem('bokata', JSON.stringify(store)); } catch (e) { /* ignore */ } };
 
+  const calm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   let match = null, rival = null, score = { a: 0, b: 0 }, roundNo = 0, phase = 'menu', flash = 0, acc = 0, lastT = 0, particles = [], shake = 0, banner = '';
   const input = { pull: false, dheel: false, left: false, right: false, spin: 1, mouseSide: 0 };
 
@@ -45,7 +46,7 @@
     const seed = (Math.random() * 4294967295 >>> 0) || 1;
     match = S.createMatch(seed);
     rival = S.makeRival('b', store.level, (seed ^ 0x5bd1e995) >>> 0);
-    particles = []; acc = 0; banner = `Round ${roundNo}`; flash = 1.2; phase = 'play'; input.pull = input.dheel = input.left = input.right = false;
+    particles = []; acc = 0; banner = `Round ${roundNo}`; flash = 1.2; phase = 'play'; releaseAll();
     $('overlay').hidden = true;
   }
   function startSeries() { audio(); score = { a: 0, b: 0 }; roundNo = 0; newRound(); }
@@ -53,17 +54,18 @@
     phase = 'over';
     const youWon = match.winner === 'a', loser = youWon ? match.kites.b : match.kites.a;
     if (match.winner) score[match.winner]++;
-    if (match.reason === 'cut') { for (let i = 0; i < 26; i++) particles.push({ x: loser.x, y: loser.y, vx: (Math.random() - 0.5) * 260, vy: (Math.random() - 0.7) * 240, life: 1.4, c: ['#ffb703', '#e63946', '#8ecae6', '#fff4e0'][i % 4] }); shake = 0.45; }
+    if (match.reason === 'cut' && !calm) { for (let i = 0; i < 26; i++) particles.push({ x: loser.x, y: loser.y, vx: (Math.random() - 0.5) * 260, vy: (Math.random() - 0.7) * 240, life: 1.4, c: ['#ffb703', '#e63946', '#8ecae6', '#fff4e0'][i % 4] }); shake = 0.45; }
     if (youWon) cheer(); else sad();
-    banner = youWon ? (match.reason === 'cut' ? 'BO KATA!' : 'Rival crashed!') : match.reason === 'cut' ? 'Your line is cut' : match.reason === 'crash' ? 'You hit the ground' : 'Time!';
-    $('live').textContent = banner;
+    const why = { cut: ['BO KATA!', 'Your line is cut'], crash: ['Rival crashed!', 'You hit the ground'], reeled: ['Rival reeled in!', 'You reeled all the way in'], time: ['Time! You win', 'Time!'] }[match.reason];
+    banner = why[youWon ? 0 : 1];
+    $('live').textContent = `${banner} Score ${score.a} to ${score.b}.`;
     const done = Math.max(score.a, score.b) > BEST_OF / 2 || roundNo >= BEST_OF;
+    if (done) { if (score.a > score.b) { store.wins++; store.streak++; store.best = Math.max(store.best, store.streak); } else if (score.b > score.a) { store.losses++; store.streak = 0; } save(); }
     setTimeout(() => {
       if (phase !== 'over') return;
       if (done) {
         const win = score.a > score.b;
-        if (win) { store.wins++; store.streak++; store.best = Math.max(store.best, store.streak); } else if (score.b > score.a) { store.losses++; store.streak = 0; }
-        save(); showCard(win ? 'You win the match!' : score.a === score.b ? 'A draw' : 'Rival wins', `${score.a} - ${score.b} against ${S.SKILLS[store.level].name}. Matches won ${store.wins}, lost ${store.losses}, best streak ${store.best}.`, 'Play again', startSeries, false);
+        showCard(win ? 'You win the match!' : score.a === score.b ? 'A draw' : 'Rival wins', `${score.a} - ${score.b} against ${S.SKILLS[store.level].name}. Matches won ${store.wins}, lost ${store.losses}, best streak ${store.best}.`, 'Play again', startSeries, false);
       } else showCard(youWon ? 'Bo kata!' : 'Next round', `Score ${score.a} - ${score.b}. Best of ${BEST_OF}.`, 'Next round', newRound, false);
     }, 1700);
   }
@@ -73,31 +75,32 @@
   }
 
   // ---------- input ----------
-  const SPIN = () => (input.left ? -1 : input.right ? 1 : input.mouseSide || input.spin);
-  const held = new Set();
+  const held = new Set(), ptr = { pull: false, dheel: false };
+  const KEYS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'pull', ArrowDown: 'dheel', KeyA: 'left', KeyD: 'right', KeyW: 'pull', KeyS: 'dheel', Space: 'pull' };
+  const keyed = (k) => [...held].some((c) => KEYS[c] === k);
+  const ctl = (k) => !!(input[k] || ptr[k] || keyed(k));                         // touch buttons / programmatic, pointer, keyboard
+  const SPIN = () => (ctl('left') ? -1 : ctl('right') ? 1 : input.mouseSide || input.spin);
   window.addEventListener('keydown', (e) => {
     const is = (sel) => !!(e.target && e.target.matches && e.target.matches(sel));      // events can target window or document
-    if (is('select,input,textarea')) return;
-    const map = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'pull', ArrowDown: 'dheel', KeyA: 'left', KeyD: 'right', KeyW: 'pull', KeyS: 'dheel' };
-    if (map[e.code]) { e.preventDefault(); input[map[e.code]] = true; held.add(e.code); }
-    if (e.code === 'Space') { if (phase !== 'play' && !$('overlay').hidden && !is('button')) { e.preventDefault(); action(); } else if (phase === 'play') { e.preventDefault(); input.pull = true; held.add(e.code); } }
-    if (input.left) input.spin = -1; if (input.right) input.spin = 1;
+    if (e.ctrlKey || e.metaKey || e.altKey || is('select,input,textarea')) return;      // leave browser shortcuts alone
+    if (e.code === 'Space' && phase !== 'play') { if (!$('overlay').hidden && !is('button') && !e.repeat) { e.preventDefault(); action(); } return; }
+    const k = KEYS[e.code];
+    if (!k || phase !== 'play') return;                                                 // outside a round, arrows scroll as usual
+    e.preventDefault(); held.add(e.code);
+    if (k === 'left' || k === 'right') { input.spin = k === 'left' ? -1 : 1; input.mouseSide = 0; }     // the last choice wins
   });
-  window.addEventListener('keyup', (e) => {
-    const map = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'pull', ArrowDown: 'dheel', KeyA: 'left', KeyD: 'right', KeyW: 'pull', KeyS: 'dheel', Space: 'pull' };
-    if (map[e.code]) { input[map[e.code]] = false; held.delete(e.code); }
-  });
-  const releaseAll = () => { input.pull = input.dheel = input.left = input.right = false; held.clear(); document.querySelectorAll('#touch button').forEach((b) => b.classList.remove('on')); };
+  window.addEventListener('keyup', (e) => held.delete(e.code));
+  const releaseAll = () => { input.pull = input.dheel = input.left = input.right = ptr.pull = ptr.dheel = false; held.clear(); document.querySelectorAll('#touch button').forEach((b) => b.classList.remove('on')); };
   window.addEventListener('blur', releaseAll);
   const sideOf = (e) => { const r = cv.getBoundingClientRect(); return e.clientX - r.left < r.width / 2 ? -1 : 1; };
   cv.addEventListener('pointerdown', (e) => {
     if (phase !== 'play') return;
     e.preventDefault(); cv.setPointerCapture(e.pointerId); audio();
     input.mouseSide = sideOf(e); input.spin = input.mouseSide;
-    if (e.button === 2) input.dheel = true; else input.pull = true;
+    if (e.button === 2) ptr.dheel = true; else ptr.pull = true;
   });
   cv.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') { input.mouseSide = sideOf(e); } });
-  const up = () => { input.pull = false; input.dheel = false; };
+  const up = () => { ptr.pull = false; ptr.dheel = false; };
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
   cv.addEventListener('contextmenu', (e) => e.preventDefault());
   document.querySelectorAll('#touch button').forEach((b) => {
@@ -109,10 +112,16 @@
   });
   $('start').addEventListener('click', () => action());
   $('level').value = store.level;
-  $('level').addEventListener('change', (e) => { if (S.SKILLS.hasOwnProperty(e.target.value)) { store.level = e.target.value; save(); phase = 'menu'; match = null; showCard('Bo Kata!', `New rival: ${S.SKILLS[store.level].name}.`, 'Fly!', startSeries, true); } e.target.blur(); });
-  function muteLabel() { $('mute').textContent = store.muted ? 'Sound off' : 'Sound on'; $('mute').setAttribute('aria-pressed', store.muted); }
+  $('level').addEventListener('change', (e) => { if (S.SKILLS.hasOwnProperty(e.target.value)) { store.level = e.target.value; save(); phase = 'menu'; match = null; showCard('Bo Kata!', `New rival: ${S.SKILLS[store.level].name}.`, 'Fly!', startSeries, true); } });
+  function muteLabel() { $('mute').textContent = store.muted ? 'Sound off' : 'Sound on'; }
+  document.addEventListener('visibilitychange', () => { if (!ac) return; if (document.hidden) { releaseAll(); ac.suspend(); } else ac.resume(); });
   $('mute').addEventListener('click', () => { store.muted = !store.muted; save(); muteLabel(); if (store.muted && windGain) windGain.gain.value = 0; });
-  $('help').addEventListener('click', () => { const was = phase; phase = 'menu'; showCard('How to play', 'Steer by tension, like a real single-line fighter kite.', was === 'menu' ? 'Fly!' : 'Restart match', startSeries, true); });
+  $('help').addEventListener('click', () => {
+    if (phase === 'over') return;                                   // the end-of-round card is about to appear
+    if (phase === 'play') { phase = 'paused'; releaseAll(); showCard('Paused', 'Steer by tension, like a real single-line fighter kite.', 'Resume', () => { phase = 'play'; $('overlay').hidden = true; }, true); }
+    else if (phase === 'paused') return;
+    else showCard('How to play', 'Steer by tension, like a real single-line fighter kite.', 'Fly!', startSeries, true);
+  });
 
   // ---------- drawing ----------
   // On a narrow screen the whole 1000 x 600 sky is shrunk, so draw kites and labels bigger there (the physics is unchanged).
@@ -201,7 +210,7 @@
       g.fillStyle = '#fff4e0'; g.textAlign = 'center'; g.font = font(22, 700, 'Georgia'); g.fillText(`${score.a} - ${score.b}`, S.W / 2, 40);
       const w = S.windAt(match);
       g.font = font(13); g.fillText(`wind ${w >= 0 ? '→' : '←'} ${Math.round(Math.abs(w))}`, S.W / 2, 60);
-      if (!match.over) { g.fillStyle = 'rgba(255,244,224,.8)'; g.font = font(13); g.fillText(input.pull ? 'PULL' : input.dheel ? 'DHEEL' : `spinning ${SPIN() < 0 ? '↺' : '↻'}`, a.x, a.y - 46); }
+      if (!match.over) { g.fillStyle = 'rgba(255,244,224,.8)'; g.font = font(13); g.fillText(ctl('pull') ? 'PULL' : ctl('dheel') ? 'DHEEL' : `spinning ${SPIN() < 0 ? '↺' : '↻'}`, a.x, a.y - 46); }
     }
     for (const p of particles) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 240 * dt; p.life -= dt; g.fillStyle = p.c; g.globalAlpha = Math.max(0, p.life); g.fillRect(p.x, p.y, 6, 6); }
     g.globalAlpha = 1; particles = particles.filter((p) => p.life > 0);
@@ -217,11 +226,11 @@
     requestAnimationFrame(frame);
   }
   function update(dt) {
-    if (match && phase !== 'menu') {
+    if (match && phase !== 'menu' && phase !== 'paused') {
       acc += dt;
       while (acc >= S.DT) {
         acc -= S.DT;
-        S.step(match, { a: { pull: input.pull, dheel: input.dheel, spin: SPIN() }, b: match.over ? {} : rival(match) });
+        S.step(match, { a: { pull: ctl('pull'), dheel: ctl('dheel'), spin: SPIN() }, b: match.over ? {} : rival(match) });
         if (match.over && phase === 'play') endRound();
       }
       if (windGain && !store.muted) windGain.gain.value = 0.03 + Math.min(0.06, Math.abs(S.windAt(match)) / 900) + (match.crossing ? 0.05 : 0);
